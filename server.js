@@ -1,33 +1,29 @@
 const http = require("http");
-const { WebSocketServer } = require("ws");
-const server = http.createServer((req, res) => {
-  res.writeHead(200, { "Content-Type": "text/plain" });
-  res.end("OPEN CITY server OK");
-});
-const wss = new WebSocketServer({ server });
 const rooms = new Map();
-wss.on("connection", ws => {
-  ws.on("message", data => {
-    let m; try { m = JSON.parse(data); } catch (e) { return; }
-    if (m.type === "join") {
-      ws.room = String(m.room || ""); ws.id = m.id;
-      if (!rooms.has(ws.room)) rooms.set(ws.room, new Set());
-      rooms.get(ws.room).add(ws);
-      ws.send(JSON.stringify({ type: "joined", room: ws.room, players: rooms.get(ws.room).size }));
-    }
-    if (ws.room && rooms.has(ws.room)) {
-      for (const c of rooms.get(ws.room)) {
-        if (c !== ws && c.readyState === 1) c.send(JSON.stringify(m));
-      }
-    }
+const server = http.createServer((req, res) => {
+  res.writeHead(200, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type"
   });
-  ws.on("close", () => {
-    if (ws.room && rooms.has(ws.room)) {
-      rooms.get(ws.room).delete(ws);
-      for (const c of rooms.get(ws.room)) {
-        if (c.readyState === 1) c.send(JSON.stringify({ type: "leave", id: ws.id }));
-      }
-    }
-  });
+  if (req.method === "OPTIONS") return res.end("{}");
+  if (req.url === "/api/state" && req.method === "POST") {
+    let body = "";
+    req.on("data", c => body += c);
+    req.on("end", () => {
+      let m = {}; try { m = JSON.parse(body); } catch (e) {}
+      const room = String(m.room || "");
+      if (!rooms.has(room)) rooms.set(room, new Map());
+      const players = rooms.get(room);
+      m.t = Date.now();
+      players.set(m.id, m);
+      for (const [id, p] of players) if (Date.now() - p.t > 6000) players.delete(id);
+      const others = [...players.values()].filter(p => p.id !== m.id);
+      res.end(JSON.stringify({ ok: true, players: others }));
+    });
+    return;
+  }
+  res.end(JSON.stringify({ ok: true, msg: "OPEN CITY server OK" }));
 });
 server.listen(process.env.PORT || 3000, () => console.log("OPEN CITY server running"));
